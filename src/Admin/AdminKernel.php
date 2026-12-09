@@ -41,7 +41,7 @@ use PhpS3\Storage\StorageInterface;
 
 /**
  * Minimal admin surface: installer, login, access keys, buckets, usage.
- * Session auth only — never shares the S3 auth path. Every POST carries CSRF.
+ * Session auth only; never shares the S3 auth path. Every POST carries CSRF.
  */
 final class AdminKernel
 {
@@ -136,7 +136,7 @@ final class AdminKernel
 
             if ($path === '/_admin/buckets') {
                 if ($method === 'GET') {
-                    return Views::adminBuckets($user, $this->buckets->allWithUsage(), $this->csrf());
+                    return Views::adminBuckets($user, $this->buckets->allWithUsage(), $this->csrf(), (string) ($request->query()['q'] ?? ''));
                 }
                 if ($method === 'POST') {
                     return $this->adminBucketAction($request, $user);
@@ -153,12 +153,10 @@ final class AdminKernel
             }
 
             if ($path === '/_admin/security') {
-                if ($method === 'GET') {
-                    return Views::adminSecurity($user, $this->accessKeys->allForAdmin(), $this->csrf());
-                }
                 if ($method === 'POST') {
                     return $this->adminKeyAction($request, $user);
                 }
+                if ($method === 'GET') return Response::redirect(303, '/_admin/keys');
             }
 
             if ($path === '/_admin/audit' && $method === 'GET') {
@@ -175,11 +173,11 @@ final class AdminKernel
                     $raw = trim((string) ($input['capacity_gib'] ?? ''));
                     if ($raw === '') {
                         $this->settings()->delete('storage_capacity_bytes');
-                        $_SESSION['flash'] = 'Hosting capacity cleared.';
+                        $_SESSION['flash'] = 'Instance capacity cleared.';
                     } else {
                         $capacity = $this->parseQuota($raw, 'GiB');
                         $this->settings()->set('storage_capacity_bytes', (string) $capacity);
-                        $_SESSION['flash'] = 'Hosting capacity saved.';
+                        $_SESSION['flash'] = 'Instance capacity saved.';
                     }
                     $registration = ($input['public_registration'] ?? '') === '1';
                     $this->settings()->set('public_registration', $registration ? '1' : '0');
@@ -191,10 +189,10 @@ final class AdminKernel
 
             if ($path === '/_admin/keys') {
                 if ($method === 'GET') {
-                    return Views::keys($user, $this->accessKeys->allForOwner($user['id']), $this->csrf(), false, $this->connectionBuckets((int) $user['id']));
+                    return Views::keys($user, [], $this->csrf(), false, $this->connectionBuckets((int) $user['id']), $this->accessKeys->allForAdmin());
                 }
                 if ($method === 'POST') {
-                    return $this->keyAction($request, $user);
+                    return $this->adminKeyAction($request, $user);
                 }
             }
 
@@ -209,25 +207,25 @@ final class AdminKernel
             }
 
             if ($path === '/_admin/files') {
+                if ($method === 'POST') return $this->fileAction($request, $user);
                 if ($method === 'GET') {
-                    $owned = $this->buckets->allForOwner((int) $user['id']);
-                    $bucketName = (string) ($request->query()['bucket'] ?? '');
-                    if ($bucketName === '' && count($owned) === 1) {
-                        $bucketName = (string) $owned[0]['name'];
-                    }
-                    $prefix = (string) ($request->query()['prefix'] ?? '');
-                    $bucketRow = $bucketName === '' ? null : $this->ownedBucket($bucketName, (int) $user['id']);
-                    if ($bucketRow !== null && $prefix !== '') {
-                        KeySanitizer::validate(rtrim($prefix, '/'));
-                    }
-                    $listing = $bucketRow === null
-                        ? ['objects' => [], 'prefixes' => []]
-                        : $this->objects->list((int) $bucketRow['id'], $prefix, '/', 1000, null);
-
-                    return Views::files($user, $owned, $bucketName, $listing['objects'], $this->csrf(), $prefix, $listing['prefixes']);
+                    $query = $request->query();
+                    $bucketName = (string) ($query['bucket'] ?? '');
+                    return $bucketName === ''
+                        ? Response::redirect(303, '/_admin/buckets')
+                        : Response::redirect(303, $this->fileManagerUrl($user, $bucketName, (string) ($query['prefix'] ?? '')));
                 }
-                if ($method === 'POST') {
-                    return $this->fileAction($request, $user);
+            }
+            if (str_starts_with($path, '/_admin/bucket/')) {
+                if ($method === 'POST') return $this->fileAction($request, $user);
+                if ($method === 'GET') {
+                    [$bucketName, $prefix] = $this->parseBucketPath($path, '/_admin/bucket/');
+                    $owned = $this->buckets->allForOwner((int) $user['id']);
+                    $bucketRow = $bucketName === '' ? null : $this->ownedBucket($bucketName, (int) $user['id']);
+                    if ($bucketRow === null) return Views::notFound();
+                    if ($prefix !== '') KeySanitizer::validate(rtrim($prefix, '/'));
+                    $listing = $this->objects->list((int) $bucketRow['id'], $prefix, '/', 1000, null);
+                    return Views::files($user, $owned, $bucketName, $listing['objects'], $this->csrf(), $prefix, $listing['prefixes']);
                 }
             }
 
@@ -268,33 +266,24 @@ final class AdminKernel
             return Views::consoleBuckets($user, $this->buckets->usage((int) $user['id']), $csrf);
         }
         if ($path === '/_console/files') {
-            if ($method === 'POST') {
-                return $this->fileAction($request, $user);
-            }
+            if ($method === 'POST') return $this->fileAction($request, $user);
             $query = $request->query();
-            $owned = $this->buckets->allForOwner((int) $user['id']);
             $bucketName = (string) ($query['bucket'] ?? '');
-            if ($bucketName === '' && count($owned) === 1) {
-                $bucketName = (string) $owned[0]['name'];
+            return $bucketName === ''
+                ? Response::redirect(303, '/_console/buckets')
+                : Response::redirect(303, $this->fileManagerUrl($user, $bucketName, (string) ($query['prefix'] ?? '')));
+        }
+        if (str_starts_with($path, '/_console/bucket/')) {
+            if ($method === 'POST') return $this->fileAction($request, $user);
+            if ($method === 'GET') {
+                [$bucketName, $prefix] = $this->parseBucketPath($path, '/_console/bucket/');
+                $owned = $this->buckets->allForOwner((int) $user['id']);
+                $bucketRow = $bucketName === '' ? null : $this->ownedBucket($bucketName, (int) $user['id']);
+                if ($bucketRow === null) return Views::notFound();
+                if ($prefix !== '') KeySanitizer::validate(rtrim($prefix, '/'));
+                $listing = $this->objects->list((int) $bucketRow['id'], $prefix, '/', 1000, null);
+                return Views::consoleFiles($user, $owned, $bucketName, $prefix, $listing['objects'], $listing['prefixes'], $csrf);
             }
-            $prefix = (string) ($query['prefix'] ?? '');
-            $bucketRow = $bucketName === '' ? null : $this->ownedBucket($bucketName, (int) $user['id']);
-            if ($bucketRow !== null && $prefix !== '') {
-                KeySanitizer::validate(rtrim($prefix, '/'));
-            }
-            $listing = $bucketRow === null
-                ? ['objects' => [], 'prefixes' => []]
-                : $this->objects->list((int) $bucketRow['id'], $prefix, '/', 1000, null);
-
-            return Views::consoleFiles(
-                $user,
-                $owned,
-                $bucketName,
-                $prefix,
-                $listing['objects'],
-                $listing['prefixes'],
-                $csrf,
-            );
         }
         if ($path === '/_console/keys') {
             if ($method === 'POST') {
@@ -354,17 +343,25 @@ final class AdminKernel
         $errors = [];
         $dataRoot = self::defaultDataRoot();
         $dbName = trim((string) ($input['db_name'] ?? ''));
+        $dbHost = trim((string) ($input['db_host'] ?? '127.0.0.1'));
         $dbUser = trim((string) ($input['db_username'] ?? ''));
         $dbPass = (string) ($input['db_password'] ?? '');
+        $dbPort = trim((string) ($input['db_port'] ?? '3306'));
         $adminUser = trim((string) ($input['admin_username'] ?? ''));
         $adminPass = (string) ($input['admin_password'] ?? '');
-        $dsn = 'mysql:host=127.0.0.1;dbname=' . $dbName . ';charset=utf8mb4';
+        $dsn = 'mysql:host=' . $dbHost . ';port=' . $dbPort . ';dbname=' . $dbName . ';charset=utf8mb4';
 
         if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/', $dbName)) {
             $errors[] = 'Enter the full MySQL database name using letters, numbers, and underscores.';
         }
+        if (!filter_var($dbHost, FILTER_VALIDATE_IP) && !preg_match('/^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/', $dbHost)) {
+            $errors[] = 'Enter a valid MySQL host name or IP address.';
+        }
         if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/', $dbUser)) {
             $errors[] = 'Enter the full MySQL username using letters, numbers, and underscores.';
+        }
+        if (!ctype_digit($dbPort) || (int) $dbPort < 1 || (int) $dbPort > 65535) {
+            $errors[] = 'Enter a valid MySQL port between 1 and 65535.';
         }
         if (!str_starts_with($dataRoot, '/') || str_starts_with($dataRoot, rtrim(self::webRootPrefix(), '/') . '/')) {
             $errors[] = self::isFlatLayout()
@@ -400,7 +397,9 @@ final class AdminKernel
         if ($errors !== []) {
             return Views::install($this->environmentChecks($request), $errors, [
                 'db_name' => $dbName,
+                'db_host' => $dbHost,
                 'db_username' => $dbUser,
+                'db_port' => $dbPort,
                 'admin_username' => $adminUser,
             ]);
         }
@@ -430,7 +429,9 @@ final class AdminKernel
         } catch (\Throwable $e) {
             return Views::install($this->environmentChecks($request), ['Installation failed: ' . $e->getMessage()], [
                 'db_name' => $dbName,
+                'db_host' => $dbHost,
                 'db_username' => $dbUser,
+                'db_port' => $dbPort,
                 'admin_username' => $adminUser,
             ]);
         }
@@ -449,7 +450,7 @@ final class AdminKernel
         $ua = $request->header('user-agent');
 
         // Token-bucket throttling BEFORE the credential check (PHP-Auth
-        // pattern): one bucket per IP, one per username — replaces the crude
+        // pattern): one bucket per IP, one per username. This replaces the crude
         // fixed usleep delay, which punished everyone equally.
         $throttle = new Throttle($this->db);
         $ipAttempt = $throttle->attempt(['login', 'ip', $ip], 10, 3600);          // 10/h per IP
@@ -572,13 +573,13 @@ final class AdminKernel
                     $allowedList,
                     $permissions,
                 );
-                // Never audit the secret itself — only its public id.
+                // Never audit the secret itself, only its public id.
                 $this->audit()->record('key.create', $user['id'], $user['username'], [
                     'access_key_id' => $created['access_key_id'],
                     'allowed' => $allowedList,
                     'permissions' => $permissions,
                 ], $ip, $ua);
-                $_SESSION['flash'] = 'Created — copy the secret now, it is never shown again: '
+                $_SESSION['flash'] = 'Created: copy the secret now, it is never shown again: '
                     . $created['access_key_id'] . ' / ' . $created['secret_access_key'];
                 } catch (\InvalidArgumentException $e) {
                     $_SESSION['flash'] = $e->getMessage();
@@ -700,8 +701,9 @@ final class AdminKernel
 
     private function adminKeyAction(Request $request, array $admin): Response
     {
-        $this->requireCsrf($request);
         $input = $this->parseForm($request);
+        if (($input['action'] ?? '') === 'create') return $this->keyAction($request, $admin);
+        $this->requireCsrf($request);
         $id = (int) ($input['id'] ?? 0);
         $row = null;
         foreach ($this->accessKeys->allForAdmin() as $key) {
@@ -712,7 +714,7 @@ final class AdminKernel
         }
         if ($row === null) {
             $_SESSION['flash'] = 'Credential not found.';
-            return Response::redirect(303, '/_admin/security');
+            return Response::redirect(303, '/_admin/keys');
         }
         if (($input['action'] ?? '') === 'toggle') {
             $enabled = ($input['enabled'] ?? '0') === '1';
@@ -732,7 +734,7 @@ final class AdminKernel
             'enabled' => $enabled,
         ], $request->remoteAddr, $request->header('user-agent'));
 
-        return Response::redirect(303, '/_admin/security');
+        return Response::redirect(303, '/_admin/keys');
     }
 
     private function accountAction(Request $request, array $user): Response
@@ -846,8 +848,7 @@ final class AdminKernel
         }
 
         if ($createdBucket !== null) {
-            $base = $user['role'] === 'admin' ? '/_admin/files' : '/_console/files';
-            return Response::redirect(303, $base . '?bucket=' . rawurlencode($createdBucket));
+            return Response::redirect(303, $this->fileManagerUrl($user, $createdBucket));
         }
 
         return Response::redirect(303, $user['role'] === 'admin' ? '/_admin/buckets' : '/_console/buckets');
@@ -861,7 +862,7 @@ final class AdminKernel
         $bucket = $this->ownedBucket($bucketName, (int) $user['id']);
         if ($bucket === null) {
             $_SESSION['flash'] = 'Choose one of your buckets first.';
-            return Response::redirect(303, $user['role'] === 'admin' ? '/_admin/files' : '/_console/files');
+            return Response::redirect(303, $user['role'] === 'admin' ? '/_admin/buckets' : '/_console/buckets');
         }
 
         try {
@@ -869,7 +870,7 @@ final class AdminKernel
             $key = trim((string) ($input['key'] ?? ''));
             if ($action === 'upload') {
                 $uploadedKey = $this->uploadFile($request, $bucket, $bucketName, (string) ($input['prefix'] ?? ''), (int) $user['id']);
-                $_SESSION['flash'] = 'File uploaded: ' . $uploadedKey . ' — use View to open it or Share link to get a download URL.';
+                $_SESSION['flash'] = 'File uploaded: ' . $uploadedKey . '. Use View to open it or Share link to get a download URL.';
             } elseif ($action === 'delete') {
                 KeySanitizer::validate($key);
                 $storagePath = $this->quota === null
@@ -939,8 +940,7 @@ final class AdminKernel
         }
 
         $prefix = (string) ($input['prefix'] ?? '');
-        $base = $user['role'] === 'admin' ? '/_admin/files' : '/_console/files';
-        return Response::redirect(303, $base . '?bucket=' . rawurlencode($bucketName) . '&prefix=' . rawurlencode($prefix));
+        return Response::redirect(303, $this->fileManagerUrl($user, $bucketName, $prefix));
     }
 
     private function uploadFile(Request $request, array $bucket, string $bucketName, string $prefix = '', ?int $ownerId = null): string
@@ -1003,6 +1003,30 @@ final class AdminKernel
         if ($ownerId !== null) { $this->releaseObjectQuota($ownerId, $reservationId); }
 
         return $key;
+    }
+
+    /** Build a bucket and optional directory path without query parameters. */
+    private function fileManagerUrl(array $user, string $bucket, string $prefix = ''): string
+    {
+        $base = ($user['role'] ?? 'user') === 'admin' ? '/_admin/bucket' : '/_console/bucket';
+        $segments = [rtrim($base, '/'), rawurlencode($bucket)];
+        if ($prefix !== '') {
+            foreach (array_filter(explode('/', trim($prefix, '/')), 'strlen') as $part) {
+                $segments[] = rawurlencode($part);
+            }
+        }
+        $path = implode('/', $segments);
+        return $prefix === '' ? $path : $path . '/';
+    }
+
+    /** @return array{string, string} */
+    private function parseBucketPath(string $path, string $routePrefix): array
+    {
+        $parts = explode('/', substr($path, strlen($routePrefix)));
+        $bucket = array_shift($parts) ?? '';
+        $prefix = implode('/', $parts);
+        if ($prefix !== '') $prefix = rtrim($prefix, '/') . '/';
+        return [$bucket, $prefix];
     }
 
     private function ownedBucket(string $name, int $ownerId): ?array
@@ -1135,7 +1159,7 @@ final class AdminKernel
         }
 
         // Panel-only security headers (never sent on the S3 data path).
-        // no-store applies to every panel response — the login and installer
+        // no-store applies to every panel response. The login and installer
         // pages embed CSRF tokens and must never be cached.
         if (!headers_sent()) {
             header('X-Frame-Options: SAMEORIGIN');
@@ -1302,15 +1326,15 @@ final class AdminKernel
             'objects' => (string) $objectCount,
             'allocated_quotas' => self::humanBytes($allocatedBytes),
             'actual_storage_used' => self::humanBytes($usedBytes),
-            'configured_hosting_capacity' => $capacity === null ? 'not configured' : self::humanBytes($capacity),
+            'configured_instance_capacity' => $capacity === null ? 'not configured' : self::humanBytes($capacity),
             'capacity_bytes' => $capacity ?? 0,
             'used_bytes' => $usedBytes,
             'capacity_warning' => $capacity !== null && $capacity > 0 && ($usedBytes / $capacity) >= 0.9
-                ? 'Storage is at or above 90% of configured capacity.'
+                ? 'Storage is at or above 90% of configured instance capacity.'
                 : 'No low-capacity warning.',
             'security_events_last_24h' => (string) $this->audit()->countRecentSecurityEvents(),
             'php' => PHP_VERSION,
-            'filesystem_free_estimate' => $free === false ? 'unknown' : self::humanBytes((int) $free) . ' (not hosting allocation)',
+            'filesystem_free_estimate' => $free === false ? 'unknown' : self::humanBytes((int) $free) . ' (does not indicate instance capacity)',
             'post_max_size' => (string) ini_get('post_max_size'),
             'max_execution_time' => (string) ini_get('max_execution_time'),
             'memory_limit' => (string) ini_get('memory_limit'),
@@ -1337,7 +1361,7 @@ final class AdminKernel
     {
         $path = self::configPath();
         $export = var_export($config, true);
-        $content = "<?php\n\n// php-s3 configuration — generated by the web installer.\n"
+        $content = "<?php\n\n// php-s3 configuration, generated by the web installer.\n"
             . "// This file lives OUTSIDE the web root; keep it readable only by the server.\n"
             . "return {$export};\n";
 

@@ -1,0 +1,34 @@
+[plugins]
+php = "https://github.com/verzly/mise-php#latest"
+
+[tools]
+php = "8.4.28"
+
+[env]
+PHP_PREBUILT_STATIC = "true"
+PHP_PREBUILT_STATIC_FLAVOR = "common"
+
+[tasks.install]
+description = "Install PHP development dependencies"
+run = "composer install"
+
+[tasks.test]
+description = "Run the PHPUnit suite"
+run = "composer test"
+
+[tasks.serve]
+alias = "dev"
+description = "Start the PHP development server on all network interfaces"
+run = "php -S 0.0.0.0:8099 -t public public/index.php"
+
+[tasks.db-up]
+description = "Start the local MySQL database"
+run = "docker compose -f compose.local.yaml up -d --wait"
+
+[tasks.db-down]
+description = "Stop the local MySQL database (keeps its data)"
+run = "docker compose -f compose.local.yaml down"
+
+[tasks.db-reset]
+description = "Delete the local MySQL database and its data"
+run = "docker compose -f compose.local.yaml down -v"

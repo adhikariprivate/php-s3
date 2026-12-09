@@ -81,6 +81,23 @@ final class Kernel
             return Response::text(200, "php-s3 ok\n", ['Cache-Control' => 'no-store']);
         }
 
+        /* ------------------------------------------ public admin artwork */
+        $adminAssets = [
+            '/_admin/assets/signin-data-center.jpg' => ['signin-data-center.jpg', 'image/jpeg'],
+            '/_admin/assets/favicon.svg' => ['favicon.svg', 'image/svg+xml'],
+        ];
+        if (isset($adminAssets[$path])) {
+            if (!in_array($request->method, ['GET', 'HEAD'], true)) {
+                return Response::text(405, 'Method Not Allowed', ['Allow' => 'GET, HEAD']);
+            }
+            [$filename, $contentType] = $adminAssets[$path];
+            return Response::file(
+                200,
+                PHPS3_SRC . '/Admin/assets/' . $filename,
+                ['Content-Type' => $contentType, 'Cache-Control' => 'public, max-age=3600'],
+            );
+        }
+
         /* ------------------------------------------------------ installer */
         if (!php_s3_installed()) {
             if ($path === '/install' || $path === '/_admin/install') {

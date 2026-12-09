@@ -1,0 +1,20 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: php_s3_local
+      MYSQL_USER: php_s3
+      MYSQL_PASSWORD: php_s3_local_pw
+      MYSQL_ROOT_PASSWORD: php_s3_local_root_pw
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - php_s3_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  php_s3_mysql_data:
