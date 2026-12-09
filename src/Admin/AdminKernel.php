@@ -263,7 +263,7 @@ final class AdminKernel
             if ($method === 'POST') {
                 return $this->bucketAction($request, $user);
             }
-            return Views::consoleBuckets($user, $this->buckets->usage((int) $user['id']), $csrf);
+            return Views::consoleBuckets($user, $this->buckets->usage((int) $user['id']), $csrf, (string) ($request->query()['q'] ?? ''));
         }
         if ($path === '/_console/files') {
             if ($method === 'POST') return $this->fileAction($request, $user);
