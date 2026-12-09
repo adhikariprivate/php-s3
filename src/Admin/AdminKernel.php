@@ -256,7 +256,6 @@ final class AdminKernel
                 $user,
                 $this->quota?->usage((int) $user['id']) ?? ['used_bytes' => 0, 'reserved_bytes' => 0, 'total_bytes' => 0, 'quota_bytes' => null, 'objects' => 0, 'buckets' => 0],
                 $this->buckets->usage((int) $user['id']),
-                $this->audit()->recentForUser((int) $user['id'], 8),
             );
         }
         if ($path === '/_console/buckets') {

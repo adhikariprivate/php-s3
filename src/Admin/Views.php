@@ -945,7 +945,7 @@ CSS;
         );
     }
 
-    public static function consoleOverview(array $user, array $usage, array $buckets, array $activity): Response
+    public static function consoleOverview(array $user, array $usage, array $buckets): Response
     {
         $quota = $usage['quota_bytes'] === null ? 'No quota set' : self::humanBytes((int) $usage['quota_bytes']);
         $quotaBar = $usage['quota_bytes'] !== null && (int) $usage['quota_bytes'] > 0
@@ -956,7 +956,6 @@ CSS;
             $bucketRows .= '<tr><td><a class="mono" href="' . self::e(self::bucketPath('/_console/bucket', (string) $b['name'])) . '">' . self::e((string) $b['name']) . '</a></td><td class="num">' . (int) $b['objects'] . '</td><td class="num">' . self::humanBytes((int) $b['bytes']) . '</td></tr>';
         }
         if ($bucketRows === '') $bucketRows = '<tr><td colspan="3" class="empty">Create a bucket to begin storing files.</td></tr>';
-        $events = self::auditRows($activity);
         $onboarding = $buckets === [] ? '<section class="panel" id="get-started" aria-labelledby="get-started-title"><h2 id="get-started-title">Get started</h2><ol class="steps"><li><strong>Create a bucket</strong><span class="muted">A bucket is the container your files live in.</span><a href="/_console/buckets#create-bucket">Create your first bucket</a></li><li><strong>Choose a bucket</strong><span class="muted">Open a bucket to browse and manage its files.</span><a href="/_console/buckets">Browse buckets</a></li><li><strong>Create an access key</strong><span class="muted">Keys sign requests from S3 clients; the secret is shown once at creation.</span><a href="/_console/keys">Create a key</a>, then copy the client settings from <a href="/_console/connect">Connect</a>.</li></ol></section>' : '';
         $usedBytes = (int) ($usage['used_bytes'] ?? 0);
         $reservedBytes = (int) ($usage['reserved_bytes'] ?? 0);
@@ -967,8 +966,7 @@ CSS;
                 ['Create access key', '/_console/keys', 'secondary'],
             ]) . $onboarding
             . '<section class="metric-grid" aria-label="Account storage totals"><article class="metric-card"><span class="metric-label">Storage used</span><strong class="metric-value">' . self::humanBytes($usedBytes) . '</strong><span class="metric-note">Committed object data</span>' . $quotaBar . '</article><article class="metric-card"><span class="metric-label">Storage quota</span><strong class="metric-value">' . self::e($quota) . '</strong><span class="metric-note">Your account limit</span></article><article class="metric-card"><span class="metric-label">Buckets</span><strong class="metric-value">' . $bucketCount . '</strong><span class="metric-note">In your account</span></article><article class="metric-card"><span class="metric-label">Objects</span><strong class="metric-value">' . $objectCount . '</strong><span class="metric-note">Stored files</span></article></section>'
-            . '<div class="overview-grid"><section class="panel"><div class="section-head"><h2>Bucket overview</h2><a href="/_console/buckets">View all buckets</a></div><div class="table-scroll"><table><thead><tr><th>Bucket</th><th class="num">Objects</th><th class="num">Storage</th></tr></thead><tbody>' . $bucketRows . '</tbody></table></div></section><aside><section class="panel"><h2>Account usage</h2><dl class="system-list"><div><dt>In progress</dt><dd>' . self::humanBytes($reservedBytes) . '</dd></div><div><dt>Storage used</dt><dd>' . self::humanBytes($usedBytes) . '</dd></div><div><dt>Quota</dt><dd>' . self::e($quota) . '</dd></div><div><dt>Objects</dt><dd>' . $objectCount . '</dd></div></dl><a href="/_console/activity">View usage and activity</a></section></aside></div>'
-            . '<section class="panel"><h2>Recent activity</h2>' . $events . '</section>';
+            . '<div class="overview-grid"><section class="panel"><div class="section-head"><h2>Bucket overview</h2><a href="/_console/buckets">View all buckets</a></div><div class="table-scroll"><table><thead><tr><th>Bucket</th><th class="num">Objects</th><th class="num">Storage</th></tr></thead><tbody>' . $bucketRows . '</tbody></table></div></section><aside><section class="panel"><h2>Account usage</h2><dl class="system-list"><div><dt>In progress</dt><dd>' . self::humanBytes($reservedBytes) . '</dd></div><div><dt>Storage used</dt><dd>' . self::humanBytes($usedBytes) . '</dd></div><div><dt>Quota</dt><dd>' . self::e($quota) . '</dd></div><div><dt>Objects</dt><dd>' . $objectCount . '</dd></div></dl><a href="/_console/activity">View usage and activity</a></section></aside></div>';
         return Response::html(200, self::layout('Overview | S3 Server', $body));
     }
 
@@ -1013,10 +1011,17 @@ CSS;
     public static function consoleActivity(array $user, array $usage, array $events): Response
     {
         $quota = $usage['quota_bytes'] === null ? 'No quota set' : self::humanBytes((int) $usage['quota_bytes']);
+        $used = (int) ($usage['used_bytes'] ?? 0);
+        $reserved = (int) ($usage['reserved_bytes'] ?? 0);
+        $objects = (int) ($usage['objects'] ?? 0);
         $quotaBar = $usage['quota_bytes'] !== null && (int) $usage['quota_bytes'] > 0
-            ? self::usageBar((int) ($usage['used_bytes'] ?? 0), (int) $usage['quota_bytes'])
+            ? self::usageBar($used, (int) $usage['quota_bytes'])
             : '';
-        return Response::html(200, self::layout('Usage & activity | S3 Server', self::pageHeader('Usage & activity', 'Review storage consumption and recent account activity.') . '<div class="panel"><dl class="spec"><div><dt>Committed</dt><dd>' . self::humanBytes((int) ($usage['used_bytes'] ?? 0)) . '</dd></div><div><dt>In progress</dt><dd>' . self::humanBytes((int) ($usage['reserved_bytes'] ?? 0)) . '</dd></div><div><dt>Quota</dt><dd>' . self::e($quota) . '</dd></div><div><dt>Objects</dt><dd>' . (int) ($usage['objects'] ?? 0) . '</dd></div></dl>' . $quotaBar . '</div><div class="panel"><h2>Recent activity</h2>' . self::auditRows($events) . '</div>'));
+        $body = self::pageHeader('Usage & activity', 'Review storage consumption and changes in your account.')
+            . '<section class="metric-grid" aria-label="Account usage"><article class="metric-card"><span class="metric-label">Storage used</span><strong class="metric-value">' . self::humanBytes($used) . '</strong><span class="metric-note">Committed object data</span>' . $quotaBar . '</article><article class="metric-card"><span class="metric-label">In progress</span><strong class="metric-value">' . self::humanBytes($reserved) . '</strong><span class="metric-note">Pending storage operations</span></article><article class="metric-card"><span class="metric-label">Storage quota</span><strong class="metric-value">' . self::e($quota) . '</strong><span class="metric-note">Your account limit</span></article><article class="metric-card"><span class="metric-label">Objects</span><strong class="metric-value">' . $objects . '</strong><span class="metric-note">Stored files</span></article></section>'
+            . '<section class="panel table-panel"><div class="table-toolbar" role="search"><input id="activity-filter" type="search" placeholder="Search activity" aria-label="Search activity"></div><div id="activity-table">' . self::auditRows($events) . '</div></section>'
+            . '<script>(function(){var f=document.getElementById("activity-filter"),body=document.getElementById("audit-rows");if(f&&body)f.addEventListener("input",function(){var q=f.value.trim().toLowerCase();body.querySelectorAll("tr").forEach(function(row){row.hidden=!row.textContent.toLowerCase().includes(q);});});})();</script>';
+        return Response::html(200, self::layout('Usage & activity | S3 Server', $body));
     }
 
     public static function consoleAccount(array $user, array $sessions, string $csrf, string $currentHash): Response
