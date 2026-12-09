@@ -6,7 +6,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![PHP Version](https://img.shields.io/badge/PHP-8.1%2B-777BB4.svg)](https://php.net)
-[![Tests](https://img.shields.io/badge/tests-239%20passing-brightgreen.svg)](https://php-s3.codaipro.com/docs/usage)
+[![Tests](https://img.shields.io/badge/tests-181%20passing-brightgreen.svg)](https://php-s3.codaipro.com/docs/usage)
 [![S3 API](https://img.shields.io/badge/S3-compatible-API-orange.svg)](https://php-s3.codaipro.com/docs/s3-compatibility)
 [![Zero runtime deps](https://img.shields.io/badge/dependencies-zero-9cf.svg)](#features)
 
@@ -59,7 +59,7 @@ writing a line of code (audit: [project research](https://php-s3.codaipro.com/do
 | Multipart with AWS-format ETag | ✅ | ✅ | ✅ | ⚠️ | ❌ |
 | Presigned URLs (GET/PUT, expiry) | ✅ | ✅ | ⚠️ | ⚠️ | ❌ |
 | `aws-chunked` + per-chunk signatures | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Automated tests in the repo | ✅ 239 | ✅ 745 | ⚠️ | ❌ | ✅ 56 |
+| Automated tests in the repo | ✅ 181 | ✅ 745 | ⚠️ | ❌ | ✅ 56 |
 | Web installer + admin panel | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Runtime dependencies | **0** | Amp + Symfony | 2 packages | 0 | 0 |
 
@@ -117,7 +117,7 @@ Full matrix with evidence: **[S3 compatibility guide](https://php-s3.codaipro.co
 ## Requirements
 
 - PHP **8.1+** with `pdo_mysql`, `openssl`, `fileinfo`, `mbstring`
-- MySQL 5.7+ / MariaDB 10.3+ (any DB PDO can reach; migrations are portable)
+- MySQL 5.7+ / MariaDB 10.3+ (other databases, including SQLite, are not supported)
 - Apache / LiteSpeed / nginx / Caddy, or PHP's built-in server for development
 - No Composer needed on the server (install with `--no-dev`, or upload `vendor/` from a dev machine)
 
@@ -149,10 +149,27 @@ the endpoint and configuration examples. No file or database is sent to a php-s3
 ```bash
 git clone https://github.com/Luckyyaduvanshiofficial/php-s3.git
 cd php-s3
-composer install
-php -S 127.0.0.1:8099 -t public public/index.php
-# open http://127.0.0.1:8099/install
+mise install
+mise run db-up
+mise run install
+mise run serve
+# open http://<vpn-ip>:8099/install from a VPN-connected device
 ```
+
+The project pins PHP 8.4 in `mise.toml` and uses a prebuilt static PHP binary, so PHP
+does not need to be compiled on the host. Install mise and Docker Compose first. The
+PHP plugin provides Composer, and the selected PHP build includes PDO MySQL, OpenSSL,
+Fileinfo, and Mbstring.
+
+`compose.local.yaml` starts MySQL 8.4 on `127.0.0.1:3307`, bound to loopback only. In
+the installer, use host `127.0.0.1`, port `3307`, database `php_s3_local`, username
+`php_s3`, and password `php_s3_local_pw`. The local root password is
+`php_s3_local_root_pw`. These credentials are for disposable local development only.
+The app task listens on `0.0.0.0:8099`, making it reachable from other devices on your
+network when firewall rules allow it.
+
+Run `mise run db-down` to stop MySQL while keeping its data, or `mise run db-reset` to
+remove the container and permanently delete the local database volume.
 
 ### Use it with the official AWS SDK for PHP
 

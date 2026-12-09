@@ -123,14 +123,15 @@ lacks those exts), then `composer test`.
 **Deploy to live (Hostinger):**
 
 ```bash
-zip -j /tmp/opencode/php-s3.zip public/index.php public/.htaccess   # BOTH at archive ROOT
+zip -j /tmp/opencode/php-s3.zip public/index.php public/.htaccess   # entrypoint and rewrite rules at archive ROOT
 zip -r /tmp/opencode/php-s3.zip src cli
 # then hosting_deployStaticWebsite (it WIPES the docroot first — safe: config.php and
 # the data root live outside it)
 ```
 
 - A root-level `index.php` does NOT exist in this repo — skipping `zip -j` caused ~1 min
-  of 403/404 on production once. Always include `public/index.php` + `public/.htaccess`.
+  of 403/404 on production once. Always include `public/index.php`, `public/.htaccess`,
+  and static assets referenced by the admin UI.
 - Poll `hosting_listJsDeployments` / deployment status; verify with live E2E after.
 
 ## Live instance (php-s3.codaipro.com)
